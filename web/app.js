@@ -1,12 +1,11 @@
 import { PeerLink, auth, linkedController, receiveEvents, reconnect, request, signalingPost } from "./rtc.js";
 
 const element = (id) => document.getElementById(id);
-const captureFPS = 60;
 const resolutionWidths = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
 const defaultResolution = "1080";
 const degradationPreferences = { motion: "maintain-framerate", detail: "maintain-resolution" };
 const defaultVideoMode = "motion";
-const senderModeUpdates = new WeakMap();
+const senderUpdates = new WeakMap();
 const captureSources = {
   screen: {
     method: "getDisplayMedia",
@@ -27,6 +26,8 @@ const presenterKey = "vibeshare.presenter";
 const viewerKey = "vibeshare.viewer";
 const resolutionKey = "vibeshare.resolution";
 const videoModeKey = "vibeshare.videoMode";
+const frameRateKey = "vibeshare.frameRate";
+const bitrateKey = "vibeshare.bitrateMbps";
 const obsEnabled = document.body.dataset.obs === "true";
 const copyTimers = new WeakMap();
 let host;
@@ -35,6 +36,8 @@ let presenterRoom;
 let obsBusy = false;
 let preferredResolution = defaultResolution;
 let preferredVideoMode = defaultVideoMode;
+let preferredFrameRate;
+let preferredBitrate;
 let pendingStop;
 
 function readState(key, storage = "sessionStorage") {
@@ -113,11 +116,11 @@ function showCaptureDetails(stream, label) {
     : label ?? "Video preview";
 }
 
-function videoConstraints(resolution, sourceKey) {
+function videoConstraints(resolution, frameRate, sourceKey) {
   const width = resolutionWidths[resolution];
   const height = Number(resolution);
   const constraints = {
-    frameRate: { ideal: captureFPS },
+    frameRate: { ideal: frameRate, max: frameRate },
     width: { ideal: width, max: width },
     height: { ideal: height, max: height },
   };
@@ -125,43 +128,89 @@ function videoConstraints(resolution, sourceKey) {
   return constraints;
 }
 
-async function changeShareResolution() {
-  const select = element("share-resolution");
-  const resolution = select.value;
-  const feedback = element("resolution-error");
+function setCaptureControlsDisabled(disabled) {
+  element("share-resolution").disabled = disabled;
+  element("frame-rate").disabled = disabled;
+}
+
+async function changeCaptureSettings() {
+  const resolutionInput = element("share-resolution");
+  const frameRateInput = element("frame-rate");
+  const resolution = resolutionInput.value;
+  const frameRate = frameRateInput.valueAsNumber;
+  const feedback = element("capture-error");
   feedback.hidden = true;
+  if (!frameRateInput.validity.valid) {
+    frameRateInput.value = preferredFrameRate;
+    feedback.textContent = "Enter a whole number from 1 to 120 FPS.";
+    feedback.hidden = false;
+    return;
+  }
+
   const session = host;
   if (session?.track) {
-    select.disabled = true;
+    setCaptureControlsDisabled(true);
     try {
-      await session.track.applyConstraints(videoConstraints(resolution, session.sourceKey));
+      await session.track.applyConstraints(videoConstraints(resolution, frameRate, session.sourceKey));
     } catch {
       if (host === session) {
-        select.value = preferredResolution;
+        resolutionInput.value = preferredResolution;
+        frameRateInput.value = preferredFrameRate;
+        feedback.textContent = "This source couldn’t use that resolution or frame rate.";
         feedback.hidden = false;
       }
       return;
     } finally {
-      if (host === session) select.disabled = false;
+      if (host === session) setCaptureControlsDisabled(false);
     }
     if (host !== session) return;
     showCaptureDetails(session.stream, captureSources[session.sourceKey].label);
   }
   preferredResolution = resolution;
+  preferredFrameRate = frameRate;
   writeBrowserState(resolutionKey, resolution);
+  writeBrowserState(frameRateKey, frameRate);
+  updateVideoSenders(session);
 }
 
-function updateSenderMode(sender) {
-  // Live selections and new viewer setup can update the same sender.
-  const previous = senderModeUpdates.get(sender) ?? Promise.resolve();
+function videoEncoding() {
+  return { maxBitrate: Math.round(preferredBitrate * 1_000_000), maxFramerate: preferredFrameRate };
+}
+
+function changeBitrate() {
+  const input = element("video-bitrate");
+  const feedback = element("bitrate-error");
+  feedback.hidden = input.validity.valid;
+  if (!input.validity.valid) {
+    input.value = preferredBitrate;
+    return;
+  }
+  preferredBitrate = input.valueAsNumber;
+  writeBrowserState(bitrateKey, preferredBitrate);
+  updateVideoSenders(host);
+}
+
+function restoreNumberSetting(id, key) {
+  const input = element(id);
+  const saved = readBrowserState(key);
+  if (typeof saved === "number") input.value = saved;
+  if (!input.validity.valid) input.value = input.defaultValue;
+  return input.valueAsNumber;
+}
+
+function updateVideoSender(sender) {
+  // Serialize live changes with the settings applied during viewer setup.
+  const previous = senderUpdates.get(sender) ?? Promise.resolve();
   const update = previous.then(() => {
     const parameters = sender.getParameters();
+    const encoding = videoEncoding();
+    for (const layer of parameters.encodings ?? []) Object.assign(layer, encoding);
     parameters.degradationPreference = degradationPreferences[preferredVideoMode];
     return sender.setParameters(parameters);
   }).catch(() => {
-    // Some browsers ignore or reject the preference.
+    // Some browsers reject sender updates or the sender may have closed.
   });
-  senderModeUpdates.set(sender, update);
+  senderUpdates.set(sender, update);
   return update;
 }
 
@@ -171,11 +220,16 @@ function changeVideoMode() {
   const session = host;
   if (!session?.track) return;
   session.track.contentHint = preferredVideoMode;
+  updateVideoSenders(session);
+}
+
+function updateVideoSenders(session) {
+  if (!session?.track) return;
   for (const peer of session.peers.values()) {
     const sender = peer.pc.getSenders().find((candidate) => candidate.track === session.track);
-    if (sender) updateSenderMode(sender);
+    if (sender) updateVideoSender(sender);
   }
-  updateFallbackMode(session);
+  updateFallbackSenders(session);
 }
 
 function setShareActions({ hidden, disabled }) {
@@ -210,6 +264,8 @@ function showOBSSettings(settings) {
   const active = Boolean(settings);
   element("obs-settings").hidden = !active;
   element("resolution-field").hidden = active;
+  element("frame-rate-field").hidden = active;
+  element("bitrate-field").hidden = active;
   element("video-mode-field").hidden = active;
   element("obs-server").value = settings?.server ?? "";
   element("obs-token").value = settings?.token ?? "";
@@ -230,8 +286,11 @@ function showPresenterIdle(message = "") {
   status("host-state", paused ? "Paused" : "Idle");
   setShareActions({ hidden: false, disabled: false });
   element("share-resolution").value = preferredResolution;
-  element("share-resolution").disabled = false;
-  element("resolution-error").hidden = true;
+  element("frame-rate").value = preferredFrameRate;
+  element("video-bitrate").value = preferredBitrate;
+  setCaptureControlsDisabled(false);
+  element("capture-error").hidden = true;
+  element("bitrate-error").hidden = true;
   element("start-screen").textContent = presenterRoom?.source === "screen" ? "Resume screen share" : "Share screen";
   element("start-camera").textContent = presenterRoom?.source === "camera" ? "Resume camera share" : "Share camera";
   element("start-obs").hidden = !obsEnabled;
@@ -300,14 +359,14 @@ async function startSharing(sourceKey) {
   };
   host = session;
   setShareActions({ hidden: false, disabled: true });
-  element("share-resolution").disabled = true;
-  element("resolution-error").hidden = true;
+  setCaptureControlsDisabled(true);
+  element("capture-error").hidden = true;
   element("new-link").hidden = true;
   showHostMessage("");
   status("host-state", source.prompt, "pending");
   try {
     const options = {
-      video: videoConstraints(preferredResolution, sourceKey),
+      video: videoConstraints(preferredResolution, preferredFrameRate, sourceKey),
       audio: includeAudio,
     };
     if (sourceKey === "screen") {
@@ -335,7 +394,7 @@ async function startSharing(sourceKey) {
     viewerCount(session);
     status("host-state", "Starting", "pending");
     setShareActions({ hidden: true, disabled: true });
-    element("share-resolution").disabled = false;
+    setCaptureControlsDisabled(false);
     element("stop").hidden = false;
 
     await reconnect(session.controller.signal, (connected) => connectHost(session, connected), (error) => {
@@ -348,7 +407,7 @@ async function startSharing(sourceKey) {
     if (host === session) {
       let message = error.name === "NotAllowedError" ? source.denied : error.message;
       if (error.name === "OverconstrainedError") {
-        message = "This source can’t start at that resolution. Try another size.";
+        message = "This source can’t start at that resolution or frame rate. Try a different setting.";
       } else if (error.status === 404) {
         rememberPresenter(null);
         message = "That share is no longer available. Start a new share to get a new link.";
@@ -481,11 +540,11 @@ function stopFallbackPublisher(session) {
   if (host === session) viewerCount(session);
 }
 
-function updateFallbackMode(session) {
+function updateFallbackSenders(session) {
   const publications = session.fallback?.room?.localParticipant.videoTrackPublications.values() ?? [];
   for (const publication of publications) {
     const sender = publication.track?.sender;
-    if (sender) updateSenderMode(sender);
+    if (sender) updateVideoSender(sender);
   }
 }
 
@@ -499,11 +558,11 @@ function startFallbackPublisher(session, viewer, access) {
   session.fallback = fallback;
   const onChange = () => { if (host === session) viewerCount(session); };
   import("./sfu.js").then(({ publishFallback }) =>
-    publishFallback(access, controller.signal, session.stream, session.sourceKey, onChange),
+    publishFallback(access, controller.signal, session.stream, session.sourceKey, videoEncoding(), onChange),
   ).then((room) => {
     if (session.fallback !== fallback) return;
     fallback.room = room;
-    updateFallbackMode(session);
+    updateFallbackSenders(session);
     onChange();
   }).catch(() => {
     if (session.fallback === fallback) stopFallbackPublisher(session);
@@ -523,13 +582,13 @@ async function offerToViewer(session, id) {
   const { sender } = pc.addTransceiver(session.track, {
     direction: "sendonly",
     streams: [session.stream],
-    sendEncodings: [{ maxBitrate: 16_000_000 }],
+    sendEncodings: [videoEncoding()],
   });
   for (const track of session.stream.getAudioTracks()) {
     pc.addTransceiver(track, { direction: "sendonly", streams: [session.stream] });
   }
   await pc.setLocalDescription(await pc.createOffer());
-  await updateSenderMode(sender);
+  await updateVideoSender(sender);
   if (!peer.closed) await peer.publishDescription();
 }
 
@@ -865,7 +924,11 @@ if (watchPath) {
   }
   element("video-mode").value = preferredVideoMode;
   element("video-mode").addEventListener("change", changeVideoMode);
-  element("share-resolution").addEventListener("change", changeShareResolution);
+  preferredFrameRate = restoreNumberSetting("frame-rate", frameRateKey);
+  preferredBitrate = restoreNumberSetting("video-bitrate", bitrateKey);
+  element("share-resolution").addEventListener("change", changeCaptureSettings);
+  element("frame-rate").addEventListener("change", changeCaptureSettings);
+  element("video-bitrate").addEventListener("change", changeBitrate);
   element("preview").addEventListener("resize", () => {
     if (host?.stream) showCaptureDetails(host.stream, captureSources[host.sourceKey].label);
   });

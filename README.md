@@ -18,6 +18,8 @@ go run .
 
 Open [http://localhost:8080](http://localhost:8080). Choose **Share screen** on a supported desktop browser or **Share camera** and grant camera permission. Click **Copy** when the viewing link appears. Open the link in a second browser to test the share.
 
+Use **Max frame rate** and **Max video bitrate** in **Your session** to cap browser sharing. You can change them during a share, and VibeShare remembers them in your browser. The browser can send at a lower bitrate as network conditions change.
+
 **Include audio** is on by default. Clear it to share video only. Screen sharing uses tab, window, or system audio when the browser offers it and you enable it in the sharing picker. Camera sharing uses the microphone with your permission. Viewers start muted and can select **Unmute** and adjust **Volume** independently. On devices that manage sound volume themselves, use the device volume controls.
 
 ### Share from OBS
