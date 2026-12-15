@@ -17,7 +17,7 @@ async function connect(access, signal, configure) {
   }
 }
 
-export async function publishFallback(access, signal, stream, source, onChange) {
+export async function publishFallback(access, signal, stream, source, encoding, onChange) {
   const room = await connect(access, signal, (room) => {
     room.on(RoomEvent.ParticipantConnected, onChange);
     room.on(RoomEvent.ParticipantDisconnected, onChange);
@@ -28,8 +28,8 @@ export async function publishFallback(access, signal, stream, source, onChange) 
     const video = {
       source: screen ? Track.Source.ScreenShare : Track.Source.Camera,
       simulcast: false,
-      videoEncoding: { maxBitrate: 16_000_000, maxFramerate: 60 },
-      screenShareEncoding: { maxBitrate: 16_000_000, maxFramerate: 60 },
+      videoEncoding: encoding,
+      screenShareEncoding: encoding,
     };
     const audio = { source: screen ? Track.Source.ScreenShareAudio : Track.Source.Microphone };
     await Promise.all(stream.getTracks().map((track) =>
