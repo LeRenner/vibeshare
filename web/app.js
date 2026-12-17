@@ -2,6 +2,8 @@ import { PeerLink, auth, linkedController, receiveEvents, reconnect, request, si
 import { createAudioMixer } from "./audio.js";
 
 const element = (id) => document.getElementById(id);
+const noVideoCap = -1;
+const idealCaptureFrameRate = 60;
 const resolutionWidths = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
 const defaultResolution = "1080";
 const degradationPreferences = { motion: "maintain-framerate", detail: "maintain-resolution" };
@@ -95,10 +97,12 @@ function updateAudioLevels(remember = false) {
   const levels = {};
   for (const input of ["application", "microphone"]) {
     const slider = element(input + "-level");
+    slider.disabled = Boolean(host?.audioPrepared && !host.mixer);
     levels[input] = slider.valueAsNumber / 100;
     element(input + "-level-value").value = slider.value + "%";
   }
   host?.mixer?.setLevels(levels);
+  element("audio-mode-hint").hidden = !host?.audioPrepared || host.advancedAudio;
   if (remember) writeBrowserState(audioLevelsKey, levels);
 }
 
@@ -204,7 +208,7 @@ function videoConstraints(resolution, frameRate, sourceKey) {
   const width = resolutionWidths[resolution];
   const height = Number(resolution);
   const constraints = {
-    frameRate: { ideal: frameRate, max: frameRate },
+    frameRate: frameRate === noVideoCap ? { ideal: idealCaptureFrameRate } : { ideal: frameRate, max: frameRate },
     width: { ideal: width, max: width },
     height: { ideal: height, max: height },
   };
@@ -223,11 +227,11 @@ async function changeCaptureSettings() {
   const resolution = resolutionInput.value;
   const frameRate = frameRateInput.valueAsNumber;
   const feedback = element("capture-error");
+  const frameRateError = element("frame-rate-error");
   feedback.hidden = true;
-  if (!frameRateInput.validity.valid) {
+  frameRateError.hidden = validVideoCap(frameRateInput, 1);
+  if (!frameRateError.hidden) {
     frameRateInput.value = preferredFrameRate;
-    feedback.textContent = "Enter a whole number from 1 to 120 FPS.";
-    feedback.hidden = false;
     return;
   }
 
@@ -258,14 +262,21 @@ async function changeCaptureSettings() {
 }
 
 function videoEncoding() {
-  return { maxBitrate: Math.round(preferredBitrate * 1_000_000), maxFramerate: preferredFrameRate };
+  const encoding = {};
+  if (preferredBitrate !== noVideoCap) encoding.maxBitrate = Math.round(preferredBitrate * 1_000_000);
+  if (preferredFrameRate !== noVideoCap) encoding.maxFramerate = preferredFrameRate;
+  return encoding;
+}
+
+function validVideoCap(input, minimum) {
+  return input.validity.valid && (input.valueAsNumber === noVideoCap || input.valueAsNumber >= minimum);
 }
 
 function changeBitrate() {
   const input = element("video-bitrate");
   const feedback = element("bitrate-error");
-  feedback.hidden = input.validity.valid;
-  if (!input.validity.valid) {
+  feedback.hidden = validVideoCap(input, 0.1);
+  if (!feedback.hidden) {
     input.value = preferredBitrate;
     return;
   }
@@ -274,11 +285,11 @@ function changeBitrate() {
   updateVideoSenders(host);
 }
 
-function restoreNumberSetting(id, key) {
+function restoreVideoCap(id, key, minimum) {
   const input = element(id);
   const saved = readBrowserState(key);
   if (typeof saved === "number") input.value = saved;
-  if (!input.validity.valid) input.value = input.defaultValue;
+  if (!validVideoCap(input, minimum)) input.value = input.defaultValue;
   return input.valueAsNumber;
 }
 
@@ -288,7 +299,11 @@ function updateVideoSender(sender) {
   const update = previous.then(() => {
     const parameters = sender.getParameters();
     const encoding = videoEncoding();
-    for (const layer of parameters.encodings ?? []) Object.assign(layer, encoding);
+    for (const layer of parameters.encodings ?? []) {
+      delete layer.maxBitrate;
+      delete layer.maxFramerate;
+      Object.assign(layer, encoding);
+    }
     parameters.degradationPreference = degradationPreferences[preferredVideoMode];
     return sender.setParameters(parameters);
   }).catch(() => {
@@ -350,8 +365,7 @@ function showOBSSettings(settings) {
   const active = Boolean(settings);
   element("obs-settings").hidden = !active;
   element("resolution-field").hidden = active;
-  element("frame-rate-field").hidden = active;
-  element("bitrate-field").hidden = active;
+  element("video-limits").hidden = active;
   element("video-mode-field").hidden = active;
   element("audio-settings").hidden = active;
   element("obs-server").value = settings?.server ?? "";
@@ -377,6 +391,7 @@ function showPresenterIdle(message = "") {
   element("video-bitrate").value = preferredBitrate;
   setCaptureControlsDisabled(false);
   element("capture-error").hidden = true;
+  element("frame-rate-error").hidden = true;
   element("bitrate-error").hidden = true;
   element("start-screen").textContent = presenterRoom?.source === "screen" ? "Resume screen share" : "Share screen";
   element("start-camera").textContent = presenterRoom?.source === "camera" ? "Resume camera share" : "Share camera";
@@ -391,7 +406,10 @@ function showPresenterIdle(message = "") {
 function disconnectPresenter(endRoom = false) {
   const session = host;
   host = undefined;
-  if (!watchPath) updateMicNoise();
+  if (!watchPath) {
+    updateAudioLevels();
+    updateMicNoise();
+  }
   if (endRoom && session?.room) {
     const request = new AbortController();
     const deadline = setTimeout(() => request.abort(), 2000);
@@ -443,12 +461,13 @@ async function startSharing(sourceKey) {
   }
 
   const includeAudio = element("include-audio").checked;
+  const advancedAudio = element("audio-settings").open;
   const applicationAudio = sourceKey === "screen" && includeAudio;
   const microphone = microphoneChoice === "camera" ? sourceKey === "camera" : microphoneChoice !== "off";
   const session = {
     controller: new AbortController(), peers: new Map(), room: presenterRoom,
-    presenterID: crypto.randomUUID(), sourceKey, includeAudio,
-    mixer: applicationAudio || microphone ? createAudioMixer() : null,
+    presenterID: crypto.randomUUID(), sourceKey, includeAudio, advancedAudio,
+    mixer: advancedAudio && (applicationAudio || microphone) ? createAudioMixer() : null,
     audioInputs: [],
   };
   host = session;
@@ -462,7 +481,7 @@ async function startSharing(sourceKey) {
   try {
     const options = {
       video: videoConstraints(preferredResolution, preferredFrameRate, sourceKey),
-      audio: applicationAudio,
+      audio: advancedAudio ? applicationAudio : includeAudio,
     };
     if (sourceKey === "screen") {
       options.selfBrowserSurface = "exclude";
@@ -482,9 +501,15 @@ async function startSharing(sourceKey) {
     session.track.addEventListener("ended", () => {
       if (host === session) stopSharing();
     });
-    const notes = await prepareShareAudio(session, applicationAudio, microphone ? microphoneChoice : "off");
+    const notes = advancedAudio
+      ? await prepareShareAudio(session, applicationAudio, microphone ? microphoneChoice : "off")
+      : [];
     if (host !== session) return;
+    if (!advancedAudio && includeAudio && !stream.getAudioTracks().length) {
+      notes.push("No audio was captured. Choose a source that offers audio and enable it in the browser’s sharing picker.");
+    }
     session.audioPrepared = true;
+    updateAudioLevels();
     updateMicNoise();
     preview(stream, source.label);
     if (notes.length) showHostMessage(notes.join(" "));
@@ -560,7 +585,6 @@ async function prepareShareAudio(session, applicationAudio, microphoneSelection)
       }
       if (microphoneTrack) mixer.connect("microphone", microphoneTrack);
       session.hasMicrophone = Boolean(microphoneTrack);
-      updateAudioLevels();
       session.stream.addTrack(mixer.track);
       return notes;
     }
@@ -1075,8 +1099,8 @@ if (watchPath) {
   }
   element("video-mode").value = preferredVideoMode;
   element("video-mode").addEventListener("change", changeVideoMode);
-  preferredFrameRate = restoreNumberSetting("frame-rate", frameRateKey);
-  preferredBitrate = restoreNumberSetting("video-bitrate", bitrateKey);
+  preferredFrameRate = restoreVideoCap("frame-rate", frameRateKey, 1);
+  preferredBitrate = restoreVideoCap("video-bitrate", bitrateKey, 0.1);
   element("share-resolution").addEventListener("change", changeCaptureSettings);
   element("frame-rate").addEventListener("change", changeCaptureSettings);
   element("video-bitrate").addEventListener("change", changeBitrate);
