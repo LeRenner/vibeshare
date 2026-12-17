@@ -18,9 +18,9 @@ go run .
 
 Open [http://localhost:8080](http://localhost:8080). Choose **Share screen** on a supported desktop browser or **Share camera** and grant camera permission. Click **Copy** when the viewing link appears. Open the link in a second browser to test the share.
 
-Use **Max frame rate** and **Max video bitrate** in **Your session** to cap browser sharing. You can change them during a share, and VibeShare remembers them in your browser. The browser can send at a lower bitrate as network conditions change.
+Open **Video limits** to cap the frame rate or bitrate of browser shares. Both default to `-1`, which leaves the corresponding limit unset. Changes apply during a share and are saved in your browser. The browser can send at a lower bitrate as network conditions change.
 
-**Include application audio** is on by default for screen sharing. Enable audio in the browser’s sharing picker when the selected source offers it. To mix in your voice, select **System default microphone** or use **Show microphones** and choose a device before starting. The default microphone is used for camera shares by default. Choose **Off** to disable it. The application and microphone level sliders work during a share, and **0%** mutes that input. Viewers start muted and can adjust their own playback volume after selecting **Unmute**.
+With **Audio** closed, VibeShare uses the browser’s screen audio when available or the default microphone for camera shares. Open **Audio** before starting to use the mixer. Enable application audio in the browser’s sharing picker when available. Select **System default microphone** or **Show microphones** to mix in your voice. Choose **Off** to disable the mic. Both level sliders and enhanced microphone noise suppression work during the share. Viewers start muted and can adjust their playback volume after selecting **Unmute**.
 
 ### Share from OBS
 
@@ -84,6 +84,6 @@ The presenter can use **Share resolution** to choose a capture limit from 480p t
 
 **Video mode** defaults to **Motion**, which lets WebRTC lower resolution to keep playback smooth. Choose **Detail** to preserve sharp text and images when WebRTC needs to reduce frame rate. The presenter can change modes during a share, and VibeShare saves the choice in the browser profile.
 
-Capture requests 60 FPS. The viewer displays its playback resolution and measured FPS. Actual picture size and frame rate depend on the capture source, browser, hardware, and network. Use a moving source when measuring screen-sharing FPS because browsers can send fewer frames when the screen is static.
+Uncapped capture requests 60 FPS as a preference. The viewer displays its playback resolution and measured FPS. Actual picture size and frame rate depend on the capture source, browser, hardware, and network. Use a moving source when measuring screen-sharing FPS because browsers can send fewer frames when the screen is static.
 
 Each viewer on the peer-to-peer path has an independent WebRTC connection, so the host's upload and encoding load increase with each viewer on that path. The server allows four viewers per room. Rooms are held in memory and last while the presenter stays connected.
