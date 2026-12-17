@@ -25,11 +25,13 @@ export async function publishFallback(access, signal, stream, source, encoding, 
   });
   try {
     const screen = source === "screen";
+    // LiveKit presets require a bitrate. The app applies any FPS-only cap to the sender after publishing.
+    const preset = encoding.maxBitrate === undefined ? undefined : encoding;
     const video = {
       source: screen ? Track.Source.ScreenShare : Track.Source.Camera,
       simulcast: false,
-      videoEncoding: encoding,
-      screenShareEncoding: encoding,
+      videoEncoding: preset,
+      screenShareEncoding: preset,
     };
     const audio = { source: screen ? Track.Source.ScreenShareAudio : Track.Source.Microphone };
     await Promise.all(stream.getTracks().map((track) =>
