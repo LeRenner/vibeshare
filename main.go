@@ -131,7 +131,7 @@ func stunServers() []iceServer {
 }
 
 func withHeaders(next http.Handler, sfu sfuConfig) http.Handler {
-	policy := "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+	policy := "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 	if sfu.url != "" {
 		policy += "; connect-src 'self' " + sfu.url + " " + sfu.origin
 	}
