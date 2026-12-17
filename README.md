@@ -20,7 +20,7 @@ Open [http://localhost:8080](http://localhost:8080). Choose **Share screen** on 
 
 Open **Video limits** to cap the frame rate or bitrate of browser shares. Both default to `-1`, which leaves the corresponding limit unset. Changes apply during a share and are saved in your browser. The browser can send at a lower bitrate as network conditions change.
 
-With **Audio** closed, VibeShare uses the browser’s screen audio when available or the default microphone for camera shares. Open **Audio** before starting to use the mixer. Enable application audio in the browser’s sharing picker when available. Select **System default microphone** or **Show microphones** to mix in your voice. Choose **Off** to disable the mic. Both level sliders and enhanced microphone noise suppression work during the share. Viewers start muted and can adjust their playback volume after selecting **Unmute**.
+With **Audio** closed, VibeShare uses the browser’s screen audio when available or the default microphone for camera shares. Open **Audio** before starting to use the mixer. Enable application audio in the browser’s sharing picker when available. Turn on **Also share microphone** to add your voice, then select a microphone. The mixer’s microphone starts off, and VibeShare saves your choice in your browser. Both level sliders and enhanced microphone noise suppression work during the share. Viewers start muted and can adjust their playback volume after selecting **Unmute**.
 
 ### Share from OBS
 
