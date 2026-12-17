@@ -74,6 +74,8 @@ Set `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` on VibeShare to e
 
 The VibeShare Docker build bundles the browser SDK. For local SFU testing, run `npm ci`, copy `node_modules/livekit-client/dist/livekit-client.umd.js` to `web/livekit.js`, and restart the Go server.
 
+The Docker build also bundles RNNoise for enhanced microphone noise suppression. When running Go directly, copy `node_modules/@jitsi/rnnoise-wasm/dist/rnnoise-sync.js` to `web/rnnoise.js` after `npm ci` to enable the filter.
+
 OBS setup also requires `OBS_ENABLED=true` on the VibeShare server. The Fly SFU configuration runs LiveKit Ingress on the same Machine and exposes WHIP media over UDP port 7885. Its `WHIP_BASE_URL` points to the public HTTPS ingest endpoint. Create a 1 GB `vibeshare_ingress_data` volume in the SFU's region for Redis to keep OBS credentials across restarts.
 
 ## Video performance

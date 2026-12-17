@@ -94,6 +94,16 @@
               <output for="microphone-level" id="microphone-level-value">100%</output>
               <input id="microphone-level" type="range" min="0" max="100" value="100">
             </div>
+            <label class="audio-option">
+              <input id="mic-noise" type="checkbox">
+              Enhanced microphone noise suppression
+            </label>
+            <div class="audio-level noise-strength">
+              <label for="mic-noise-strength">Suppression strength</label>
+              <output for="mic-noise-strength" id="mic-noise-strength-value">100%</output>
+              <input id="mic-noise-strength" type="range" min="0" max="100" value="100" disabled>
+            </div>
+            <p class="notice" id="mic-noise-status" role="status" hidden></p>
           </fieldset>
           <div id="share-actions" class="share-actions">
             <p class="hint" id="resume-hint" hidden>Choose a source to resume with the same viewing link.</p>

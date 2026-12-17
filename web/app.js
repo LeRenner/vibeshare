@@ -31,6 +31,7 @@ const frameRateKey = "vibeshare.frameRate";
 const bitrateKey = "vibeshare.bitrateMbps";
 const microphoneKey = "vibeshare.microphone";
 const audioLevelsKey = "vibeshare.audioLevels";
+const micNoiseKey = "vibeshare.micNoise";
 const obsEnabled = document.body.dataset.obs === "true";
 const copyTimers = new WeakMap();
 let host;
@@ -99,6 +100,28 @@ function updateAudioLevels(remember = false) {
   }
   host?.mixer?.setLevels(levels);
   if (remember) writeBrowserState(audioLevelsKey, levels);
+}
+
+function updateMicNoise(remember = false) {
+  const session = host;
+  const toggle = element("mic-noise");
+  const slider = element("mic-noise-strength");
+  const strength = slider.valueAsNumber / 100;
+  toggle.disabled = microphoneChoice === "off" || Boolean(session?.audioPrepared && !session.hasMicrophone);
+  slider.disabled = toggle.disabled || !toggle.checked;
+  element("mic-noise-strength-value").value = slider.value + "%";
+  if (remember) writeBrowserState(micNoiseKey, { enabled: toggle.checked, strength });
+
+  const feedback = element("mic-noise-status");
+  const report = (message) => {
+    if (host !== session) return;
+    feedback.textContent = message;
+    feedback.hidden = !message;
+  };
+  const amount = toggle.checked ? strength : 0;
+  if (!session?.hasMicrophone) report("");
+  else if (session.mixer) session.mixer.setNoiseSuppression(amount, report);
+  else report(amount ? "Noise suppression is unavailable in this browser." : "");
 }
 
 function showMicrophoneMessage(message) {
@@ -368,6 +391,7 @@ function showPresenterIdle(message = "") {
 function disconnectPresenter(endRoom = false) {
   const session = host;
   host = undefined;
+  if (!watchPath) updateMicNoise();
   if (endRoom && session?.room) {
     const request = new AbortController();
     const deadline = setTimeout(() => request.abort(), 2000);
@@ -460,6 +484,8 @@ async function startSharing(sourceKey) {
     });
     const notes = await prepareShareAudio(session, applicationAudio, microphone ? microphoneChoice : "off");
     if (host !== session) return;
+    session.audioPrepared = true;
+    updateMicNoise();
     preview(stream, source.label);
     if (notes.length) showHostMessage(notes.join(" "));
     viewerCount(session);
@@ -533,6 +559,7 @@ async function prepareShareAudio(session, applicationAudio, microphoneSelection)
         session.stream.removeTrack(applicationTrack);
       }
       if (microphoneTrack) mixer.connect("microphone", microphoneTrack);
+      session.hasMicrophone = Boolean(microphoneTrack);
       updateAudioLevels();
       session.stream.addTrack(mixer.track);
       return notes;
@@ -540,6 +567,7 @@ async function prepareShareAudio(session, applicationAudio, microphoneSelection)
     if (host !== session) return notes;
     if (!applicationTrack) session.stream.addTrack(microphoneTrack);
     else if (microphoneTrack) microphoneTrack.stop();
+    session.hasMicrophone = Boolean(microphoneTrack && !applicationTrack);
     notes.push("Audio mixing is unavailable in this browser. Only one audio source can be shared.");
   }
   session.mixer?.close();
@@ -1075,6 +1103,7 @@ if (watchPath) {
     microphoneChoice = microphone.value;
     writeBrowserState(microphoneKey, microphoneChoice);
     showMicrophoneMessage("");
+    updateMicNoise();
   });
   if (navigator.mediaDevices?.enumerateDevices) {
     const refresh = () => refreshMicrophones().catch(() => {});
@@ -1092,6 +1121,16 @@ if (watchPath) {
     slider.addEventListener("input", () => updateAudioLevels(true));
   }
   updateAudioLevels();
+  const micNoise = readBrowserState(micNoiseKey);
+  const micNoiseToggle = element("mic-noise");
+  const micNoiseStrength = element("mic-noise-strength");
+  micNoiseToggle.checked = micNoise?.enabled === true;
+  if (typeof micNoise?.strength === "number" && micNoise.strength >= 0 && micNoise.strength <= 1) {
+    micNoiseStrength.value = Math.round(micNoise.strength * 100);
+  }
+  micNoiseToggle.addEventListener("change", () => updateMicNoise(true));
+  micNoiseStrength.addEventListener("input", () => updateMicNoise(true));
+  updateMicNoise();
   showPresenterIdle();
   element("start-screen").addEventListener("click", () => startSharing("screen"));
   element("start-camera").addEventListener("click", () => startSharing("camera"));
