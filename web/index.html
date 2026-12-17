@@ -85,14 +85,16 @@
               <output for="application-level" id="application-level-value">100%</output>
               <input id="application-level" type="range" min="0" max="100" value="100">
             </div>
+            <label class="audio-option">
+              <input id="share-microphone" type="checkbox">
+              Also share microphone
+            </label>
             <div class="microphone-field capture-field">
               <label for="microphone">Microphone</label>
-              <select id="microphone">
-                <option value="camera">Default microphone for camera shares</option>
-                <option value="off">Off</option>
+              <select id="microphone" disabled>
                 <option value="default">System default microphone</option>
               </select>
-              <button type="button" id="show-microphones">Show microphones</button>
+              <button type="button" id="show-microphones" disabled>Show microphones</button>
               <p class="notice" id="microphone-message" role="status" hidden></p>
             </div>
             <div class="audio-level">
