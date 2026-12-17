@@ -1,4 +1,5 @@
 import { PeerLink, auth, linkedController, receiveEvents, reconnect, request, signalingPost } from "./rtc.js";
+import { createAudioMixer } from "./audio.js";
 
 const element = (id) => document.getElementById(id);
 const resolutionWidths = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
@@ -17,7 +18,7 @@ const captureSources = {
     method: "getUserMedia",
     label: "Camera",
     prompt: "Opening camera",
-    denied: "Allow camera access and microphone access if you selected audio.",
+    denied: "Allow camera access to share video.",
   },
 };
 const watchPath = window.location.pathname.match(/^\/watch\/([^/]+)$/);
@@ -28,6 +29,8 @@ const resolutionKey = "vibeshare.resolution";
 const videoModeKey = "vibeshare.videoMode";
 const frameRateKey = "vibeshare.frameRate";
 const bitrateKey = "vibeshare.bitrateMbps";
+const microphoneKey = "vibeshare.microphone";
+const audioLevelsKey = "vibeshare.audioLevels";
 const obsEnabled = document.body.dataset.obs === "true";
 const copyTimers = new WeakMap();
 let host;
@@ -38,6 +41,8 @@ let preferredResolution = defaultResolution;
 let preferredVideoMode = defaultVideoMode;
 let preferredFrameRate;
 let preferredBitrate;
+let microphoneChoice = "camera";
+let loadingMicrophones = false;
 let pendingStop;
 
 function readState(key, storage = "sessionStorage") {
@@ -83,6 +88,62 @@ function rememberPresenter(room) {
 function restoreAudioChoice() {
   const option = element("include-audio");
   option.checked = typeof presenterRoom?.includeAudio === "boolean" ? presenterRoom.includeAudio : option.defaultChecked;
+}
+
+function updateAudioLevels(remember = false) {
+  const levels = {};
+  for (const input of ["application", "microphone"]) {
+    const slider = element(input + "-level");
+    levels[input] = slider.valueAsNumber / 100;
+    element(input + "-level-value").value = slider.value + "%";
+  }
+  host?.mixer?.setLevels(levels);
+  if (remember) writeBrowserState(audioLevelsKey, levels);
+}
+
+function showMicrophoneMessage(message) {
+  const feedback = element("microphone-message");
+  feedback.textContent = message;
+  feedback.hidden = !message;
+}
+
+async function refreshMicrophones() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const select = element("microphone");
+  const microphones = devices.filter(({ kind, deviceId }) =>
+    kind === "audioinput" && deviceId && !["default", "communications"].includes(deviceId));
+  for (const option of select.querySelectorAll("[data-device]")) option.remove();
+  for (const [index, device] of microphones.entries()) {
+    const option = new Option(device.label || "Microphone " + (index + 1), "device:" + device.deviceId);
+    option.dataset.device = "";
+    select.add(option);
+  }
+  if (microphoneChoice.startsWith("device:") && !Array.from(select.options).some(({ value }) => value === microphoneChoice)) {
+    const option = new Option("Previously selected microphone", microphoneChoice);
+    option.dataset.device = "";
+    select.add(option);
+  }
+  select.value = microphoneChoice;
+  element("show-microphones").hidden = microphones.some(({ label }) => label);
+}
+
+async function showMicrophones() {
+  if (loadingMicrophones || host) return;
+  loadingMicrophones = true;
+  const button = element("show-microphones");
+  button.disabled = true;
+  showMicrophoneMessage("");
+  let permissionStream;
+  try {
+    permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    await refreshMicrophones();
+  } catch {
+    showMicrophoneMessage("Allow microphone access to list your devices.");
+  } finally {
+    permissionStream?.getTracks().forEach((track) => track.stop());
+    loadingMicrophones = false;
+    button.disabled = Boolean(host);
+  }
 }
 
 function presenterHeaders(session) {
@@ -238,6 +299,8 @@ function setShareActions({ hidden, disabled }) {
   element("start-camera").disabled = disabled;
   element("start-obs").disabled = disabled;
   element("include-audio").disabled = disabled;
+  element("microphone").disabled = disabled;
+  element("show-microphones").disabled = disabled || loadingMicrophones;
 }
 
 function viewerCount(session) {
@@ -267,6 +330,7 @@ function showOBSSettings(settings) {
   element("frame-rate-field").hidden = active;
   element("bitrate-field").hidden = active;
   element("video-mode-field").hidden = active;
+  element("audio-settings").hidden = active;
   element("obs-server").value = settings?.server ?? "";
   element("obs-token").value = settings?.token ?? "";
   element("preview-message").textContent = active ? "Preview your stream in OBS" : "Your video will appear here";
@@ -322,6 +386,8 @@ function disconnectPresenter(endRoom = false) {
   for (const peer of session?.peers.values() ?? []) peer.close();
   if (session) stopFallbackPublisher(session);
   for (const track of session?.stream?.getTracks() ?? []) track.stop();
+  for (const track of session?.audioInputs ?? []) track.stop();
+  session?.mixer?.close();
 }
 
 function stopSharing() {
@@ -353,25 +419,30 @@ async function startSharing(sourceKey) {
   }
 
   const includeAudio = element("include-audio").checked;
+  const applicationAudio = sourceKey === "screen" && includeAudio;
+  const microphone = microphoneChoice === "camera" ? sourceKey === "camera" : microphoneChoice !== "off";
   const session = {
     controller: new AbortController(), peers: new Map(), room: presenterRoom,
     presenterID: crypto.randomUUID(), sourceKey, includeAudio,
+    mixer: applicationAudio || microphone ? createAudioMixer() : null,
+    audioInputs: [],
   };
   host = session;
   setShareActions({ hidden: false, disabled: true });
   setCaptureControlsDisabled(true);
   element("capture-error").hidden = true;
   element("new-link").hidden = true;
+  showMicrophoneMessage("");
   showHostMessage("");
   status("host-state", source.prompt, "pending");
   try {
     const options = {
       video: videoConstraints(preferredResolution, preferredFrameRate, sourceKey),
-      audio: includeAudio,
+      audio: applicationAudio,
     };
     if (sourceKey === "screen") {
       options.selfBrowserSurface = "exclude";
-      if (includeAudio) {
+      if (applicationAudio) {
         options.systemAudio = "include";
         options.windowAudio = "window";
       }
@@ -387,10 +458,10 @@ async function startSharing(sourceKey) {
     session.track.addEventListener("ended", () => {
       if (host === session) stopSharing();
     });
+    const notes = await prepareShareAudio(session, applicationAudio, microphone ? microphoneChoice : "off");
+    if (host !== session) return;
     preview(stream, source.label);
-    if (includeAudio && !stream.getAudioTracks().length) {
-      showHostMessage("No audio was captured. Choose a source that offers audio and enable it in the browser’s sharing picker.");
-    }
+    if (notes.length) showHostMessage(notes.join(" "));
     viewerCount(session);
     status("host-state", "Starting", "pending");
     setShareActions({ hidden: true, disabled: true });
@@ -422,6 +493,58 @@ async function startSharing(sourceKey) {
       showPresenterIdle(message);
     }
   }
+}
+
+async function prepareShareAudio(session, applicationAudio, microphoneSelection) {
+  const notes = [];
+  const applicationTrack = session.stream.getAudioTracks()[0];
+  if (applicationAudio && !applicationTrack) {
+    notes.push("No application audio was captured. Enable it in the browser’s sharing picker when available.");
+  }
+  let microphoneTrack;
+  if (microphoneSelection !== "off") {
+    const deviceId = microphoneSelection.startsWith("device:") ? microphoneSelection.slice(7) : "";
+    try {
+      const audio = { echoCancellation: true, noiseSuppression: true };
+      if (deviceId) audio.deviceId = { exact: deviceId };
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio });
+      if (host !== session) {
+        microphone.getTracks().forEach((track) => track.stop());
+        return notes;
+      }
+      microphoneTrack = microphone.getAudioTracks()[0];
+      session.audioInputs.push(microphoneTrack);
+      microphoneTrack.addEventListener("ended", () => {
+        if (host === session) showMicrophoneMessage("The microphone disconnected.");
+      });
+      refreshMicrophones().catch(() => {});
+    } catch {
+      notes.push("The selected microphone is unavailable. Check its connection and browser permissions.");
+    }
+  }
+
+  if (applicationTrack || microphoneTrack) {
+    const mixer = session.mixer;
+    if (await mixer?.ready) {
+      if (host !== session) return notes;
+      if (applicationTrack) {
+        session.audioInputs.push(applicationTrack);
+        mixer.connect("application", applicationTrack);
+        session.stream.removeTrack(applicationTrack);
+      }
+      if (microphoneTrack) mixer.connect("microphone", microphoneTrack);
+      updateAudioLevels();
+      session.stream.addTrack(mixer.track);
+      return notes;
+    }
+    if (host !== session) return notes;
+    if (!applicationTrack) session.stream.addTrack(microphoneTrack);
+    else if (microphoneTrack) microphoneTrack.stop();
+    notes.push("Audio mixing is unavailable in this browser. Only one audio source can be shared.");
+  }
+  session.mixer?.close();
+  session.mixer = null;
+  return notes;
 }
 
 async function setupOBS() {
@@ -934,6 +1057,41 @@ if (watchPath) {
   });
   rememberPresenter(savedPresenter());
   restoreAudioChoice();
+  const savedMicrophone = readBrowserState(microphoneKey);
+  if (typeof savedMicrophone === "string" &&
+      (["off", "camera", "default"].includes(savedMicrophone) || savedMicrophone.startsWith("device:"))) {
+    microphoneChoice = savedMicrophone;
+  } else if (presenterRoom?.source === "camera" && presenterRoom.includeAudio === false) {
+    microphoneChoice = "off";
+  }
+  const microphone = element("microphone");
+  if (microphoneChoice.startsWith("device:")) {
+    const option = new Option("Previously selected microphone", microphoneChoice);
+    option.dataset.device = "";
+    microphone.add(option);
+  }
+  microphone.value = microphoneChoice;
+  microphone.addEventListener("change", () => {
+    microphoneChoice = microphone.value;
+    writeBrowserState(microphoneKey, microphoneChoice);
+    showMicrophoneMessage("");
+  });
+  if (navigator.mediaDevices?.enumerateDevices) {
+    const refresh = () => refreshMicrophones().catch(() => {});
+    refresh();
+    navigator.mediaDevices.addEventListener("devicechange", refresh);
+    element("show-microphones").addEventListener("click", showMicrophones);
+  } else {
+    element("show-microphones").hidden = true;
+  }
+  const audioLevels = readBrowserState(audioLevelsKey);
+  for (const input of ["application", "microphone"]) {
+    const slider = element(input + "-level");
+    const value = audioLevels?.[input];
+    if (typeof value === "number" && value >= 0 && value <= 1) slider.value = Math.round(value * 100);
+    slider.addEventListener("input", () => updateAudioLevels(true));
+  }
+  updateAudioLevels();
   showPresenterIdle();
   element("start-screen").addEventListener("click", () => startSharing("screen"));
   element("start-camera").addEventListener("click", () => startSharing("camera"));

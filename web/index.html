@@ -67,16 +67,39 @@
               <option value="detail">Detail · sharper text and images</option>
             </select>
           </div>
+          <fieldset id="audio-settings" class="audio-settings">
+            <legend>Audio</legend>
+            <label class="audio-option">
+              <input id="include-audio" type="checkbox" aria-describedby="audio-hint" checked>
+              Include application audio
+            </label>
+            <p class="hint" id="audio-hint">Choose audio in the browser’s screen-sharing picker if available.</p>
+            <div class="audio-level">
+              <label for="application-level">Application audio level</label>
+              <output for="application-level" id="application-level-value">100%</output>
+              <input id="application-level" type="range" min="0" max="100" value="100">
+            </div>
+            <div class="microphone-field capture-field">
+              <label for="microphone">Microphone</label>
+              <select id="microphone">
+                <option value="camera">Default microphone for camera shares</option>
+                <option value="off">Off</option>
+                <option value="default">System default microphone</option>
+              </select>
+              <button type="button" id="show-microphones">Show microphones</button>
+              <p class="notice" id="microphone-message" role="status" hidden></p>
+            </div>
+            <div class="audio-level">
+              <label for="microphone-level">Microphone level</label>
+              <output for="microphone-level" id="microphone-level-value">100%</output>
+              <input id="microphone-level" type="range" min="0" max="100" value="100">
+            </div>
+          </fieldset>
           <div id="share-actions" class="share-actions">
             <p class="hint" id="resume-hint" hidden>Choose a source to resume with the same viewing link.</p>
             <button type="button" class="primary" id="start-screen">Share screen</button>
             <button type="button" class="secondary" id="start-camera">Share camera</button>
             <button type="button" class="secondary" id="start-obs" hidden>Share from OBS</button>
-            <label class="audio-option">
-              <input id="include-audio" type="checkbox" aria-describedby="audio-hint" checked>
-              Include audio
-            </label>
-            <p class="hint" id="audio-hint">Screen audio when available, or microphone with camera.</p>
           </div>
           <section id="obs-settings" class="obs-settings" aria-label="OBS setup" hidden>
             <p class="hint">In OBS, go to <strong>Settings → Stream</strong> and choose <strong>WHIP</strong>. Paste these values, then click <strong>Start Streaming</strong>.</p>
